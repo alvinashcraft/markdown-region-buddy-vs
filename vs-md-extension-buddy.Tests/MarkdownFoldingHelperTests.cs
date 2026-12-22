@@ -7,6 +7,43 @@ public class MarkdownFoldingHelperTests
     #region Code blocks
 
     [Theory]
+    [InlineData("    ```")]
+    [InlineData("    ~~~")]
+    [InlineData("\t```")]
+    public void IndentedLiteralFence_PreservesFollowingRegionAndHeading(string literal)
+    {
+        var lines = new[] { literal, "", ":::zone pivot=\"real\"", "body", ":::zone-end", "# Heading", "text" };
+
+        Assert.Equal("real", Assert.Single(LearnSectionParser.ParseSections(lines)).Name);
+        var heading = Assert.Single(MarkdownFoldingHelper.GetFoldingRanges(lines));
+        Assert.Equal((5, 6), (heading.StartLine, heading.EndLine));
+    }
+
+    [Fact]
+    public void FenceIndentation_IsRelativeToListContent()
+    {
+        var lines = new[] { "- item", "", "     ```", "  :::zone pivot=\"example\"", "  :::zone-end", "    ```" };
+
+        Assert.Empty(LearnSectionParser.ParseSections(lines));
+        Assert.Contains(MarkdownFoldingHelper.GetFoldingRanges(lines), f => f.StartLine == 2 && f.EndLine == 5);
+    }
+
+    [Fact]
+    public void ThreeColumnFence_IgnoresFourColumnCloser()
+    {
+        var lines = new[] { "   ```", "    ```", "# [Example](#tab/example)", "```" };
+        Assert.Empty(LearnSectionParser.ParseSections(lines));
+        Assert.Equal(3, Assert.Single(MarkdownFoldingHelper.GetFoldingRanges(lines)).EndLine);
+    }
+
+    [Fact]
+    public void UnclosedListFence_StopsAtEndOfItem()
+    {
+        var lines = new[] { "1. item", "    ```", "   # [Example](#tab/example)", "", "# [Real](#tab/real)", "body" };
+        Assert.Equal("real", Assert.Single(LearnSectionParser.ParseSections(lines)).Name);
+    }
+
+    [Theory]
     [InlineData("````", "```", "~~~~")]
     [InlineData("~~~~", "~~~", "````")]
     public void Fences_RequireMatchingCharacterLengthAndWhitespaceOnlySuffix(string fence, string shorter, string other)

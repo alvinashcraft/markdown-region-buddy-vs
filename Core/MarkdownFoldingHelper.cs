@@ -11,7 +11,7 @@ namespace vs_md_extension_buddy.Core
     public static class MarkdownFoldingHelper
     {
         private static readonly Regex Heading = new Regex(@"^(#{1,6})\s", RegexOptions.Compiled);
-        private static readonly Regex FenceOpen = new Regex(@"^(\s*)(`{3,}|~{3,})", RegexOptions.Compiled);
+        private static readonly Regex FenceOpen = new Regex(@"^[ \t]*(`{3,}|~{3,})", RegexOptions.Compiled);
         private static readonly Regex TableRow = new Regex(@"^\s*\|", RegexOptions.Compiled);
         private static readonly Regex TableSeparator = new Regex(@"^\s*\|[\s\-:|]+\|\s*$", RegexOptions.Compiled);
         private static readonly Regex TabHeaderPattern = new Regex(@"^(\s*)#{1,6} \[([^\]]+)\]\(#tab\/([^)]+)\)", RegexOptions.Compiled);
@@ -77,23 +77,46 @@ namespace vs_md_extension_buddy.Core
                 ranges.Add(new FoldRange(0, frontMatter.Value.EndLine));
             }
 
+            var contentIndents = new Stack<int>();
+            contentIndents.Push(0);
             for (int i = excluded.Count; i < lines.Count; i++)
             {
+                if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                int indent = IndentColumns(lines[i]);
+                while (indent < contentIndents.Peek())
+                    contentIndents.Pop();
+
+                int blockIndent = contentIndents.Peek();
+                if (indent - blockIndent > 3) continue;
+
+                var item = ListItem.Match(lines[i]);
+                if (item.Success)
+                {
+                    int markerEnd = item.Groups[2].Index + item.Groups[2].Length;
+                    int padding = IndentColumns(lines[i], markerEnd);
+                    contentIndents.Push(indent + item.Groups[2].Length + (padding > 4 ? 1 : padding));
+                    continue;
+                }
+
                 var openMatch = FenceOpen.Match(lines[i]);
                 if (!openMatch.Success) continue;
-                string fence = openMatch.Groups[2].Value;
+                string fence = openMatch.Groups[1].Value;
                 if (fence[0] == '`' && lines[i].IndexOf('`', openMatch.Length) >= 0) continue;
 
                 int start = i;
                 excluded.Add(start);
-                // An unfinished fence masks examples through EOF but has no fold of its own.
-                while (++i < lines.Count)
+                // A dedented line belongs to the enclosing block, not the unfinished fence.
+                while (i + 1 < lines.Count)
                 {
+                    string next = lines[i + 1];
+                    int nextIndent = IndentColumns(next);
+                    if (nextIndent < blockIndent && !string.IsNullOrWhiteSpace(next)) break;
+                    i++;
                     excluded.Add(i);
-                    var close = FenceOpen.Match(lines[i]);
-                    if (close.Success && close.Groups[1].Length <= System.Math.Max(3, openMatch.Groups[1].Length)
-                        && close.Groups[2].Value[0] == fence[0] && close.Groups[2].Length >= fence.Length
-                        && string.IsNullOrWhiteSpace(lines[i].Substring(close.Length)))
+                    if (nextIndent - blockIndent > 3) continue;
+                    var close = FenceOpen.Match(next);
+                    if (close.Success && close.Groups[1].Value[0] == fence[0] && close.Groups[1].Length >= fence.Length
+                        && string.IsNullOrWhiteSpace(next.Substring(close.Length)))
                     {
                         ranges.Add(new FoldRange(start, i));
                         break;
@@ -101,6 +124,18 @@ namespace vs_md_extension_buddy.Core
                 }
             }
             return excluded;
+        }
+
+        private static int IndentColumns(string line, int start = 0)
+        {
+            int columns = 0;
+            for (int i = start; i < line.Length; i++)
+            {
+                if (line[i] == ' ') columns++;
+                else if (line[i] == '\t') columns += 4 - columns % 4;
+                else break;
+            }
+            return columns;
         }
 
         private static void AddToLineSet(HashSet<int> set, int startLine, int endLine)

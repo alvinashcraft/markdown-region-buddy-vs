@@ -226,4 +226,4 @@ Example:
 
 4. **Shared parsing.** The tagger debounces outline updates by 300 ms. A weak-key cache shares the lines and parsed sections of each immutable snapshot between outlining, QuickInfo, commands and decorations. Consumers treat cached lists as read-only.
 
-5. **Section boundaries.** Same-type markers pair inside out at each indentation level. `EndLine` includes a terminator when present; `FoldEndLine` excludes it. A tab ending at the next header or EOF folds through its last content line. Both parsers exclude front matter and fenced examples, even while a fence is unfinished.
+5. **Section boundaries.** Same-type markers pair inside out at each indentation level. `EndLine` includes a terminator when present; `FoldEndLine` excludes it. A tab ending at the next header or EOF folds through its last content line. Both parsers exclude front matter and fenced examples. Fence markers can be indented up to three columns from the document margin or list item content. An unfinished fence excludes lines only through the end of its containing block.

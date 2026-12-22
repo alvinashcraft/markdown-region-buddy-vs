@@ -180,6 +180,7 @@ Try `0` and `1`, apply each setting and reopen Options. Confirm the saved values
 | Two tabs with one body line each, no blank separator | Each body folds completely; the next header stays visible |
 | Same-indent nested zones or monikers | Inner fold ends before its own closing marker; outer fold includes the remaining content |
 | Four-backtick fence containing a three-backtick example | Only the outer block folds; example markers are ignored |
+| Four spaces followed by three backticks, a blank line, a top-level zone and a heading with text | The backticks are literal code; the zone and heading both fold |
 | Bulk commands on a document with headings and many Learn regions | Only targeted Learn regions change; standard Markdown folds retain their state |
 | Moniker/zone inside a fenced code block | Should NOT be detected as a section |
 | `---` inside a fenced code block | Should NOT end a tab section |
