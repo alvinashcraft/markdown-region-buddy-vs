@@ -6,7 +6,7 @@
 [![Visual Studio Marketplace Installs](https://img.shields.io/visual-studio-marketplace/i/alvinashcraft.MarkdownRegionBuddy)](https://marketplace.visualstudio.com/items?itemName=alvinashcraft.MarkdownRegionBuddy)
 [![Build](https://github.com/alvinashcraft/markdown-region-buddy-vs/actions/workflows/build.yml/badge.svg)](https://github.com/alvinashcraft/markdown-region-buddy-vs/actions/workflows/build.yml)
 
-A Visual Studio 2022 extension that helps authors manage markdown regions — **monikers**, **zone pivots**, and **tabs** — with outlining (folding), hover previews, focus commands, and optional background decorations. Built for [Microsoft Learn](https://learn.microsoft.com/) content authors and anyone working with regional markdown syntax.
+A Visual Studio extension that helps authors manage markdown regions — **monikers**, **zone pivots**, and **tabs** — with outlining (folding), hover previews, focus commands, and optional background decorations. Built for [Microsoft Learn](https://learn.microsoft.com/) content authors and anyone working with regional markdown syntax.
 
 This is the Visual Studio port of the [Markdown Region Buddy](https://marketplace.visualstudio.com/items?itemName=alvinashcraft.markdown-region-buddy) VS Code extension.
 
@@ -81,9 +81,14 @@ Settings are available under **Tools → Options → Markdown Region Buddy**.
 
 ## Requirements
 
-- Visual Studio 2022 version 17.14 or later
+Version 2.0 requires Visual Studio 2026 (18.0) or later, on x64 or Arm64.
+For Visual Studio 2022 (17.14), use [version 1.0.0](https://github.com/alvinashcraft/markdown-region-buddy-vs/releases/tag/v1.0.0).
 
 ## Building from source
+
+Use a Visual Studio 2026 Developer PowerShell with the Visual Studio extension
+development workload and the .NET 10 SDK. The extension runs on .NET Framework
+4.8; only the tests target .NET 10.
 
 ```shell
 # Restore and build
@@ -95,10 +100,37 @@ dotnet test vs-md-extension-buddy.Tests
 
 Press F5 to launch the Visual Studio Experimental Instance for debugging.
 
+## Publishing a release
+
+One-time setup: create the `publish` environment in GitHub repository settings and
+restrict deployments to release tags (for example, `v*`). Consider requiring a reviewer.
+In [Marketplace publisher management](https://marketplace.visualstudio.com/manage),
+open `alvinashcraft` and create a **Trusted Publishing** policy with these exact values:
+
+| Repository owner | Repository | Workflow | Environment |
+|---|---|---|---|
+| `alvinashcraft` | `markdown-region-buddy-vs` | `publish.yml` | `publish` |
+
+1. Update the identity version and release notes in `source.extension.vsixmanifest`.
+	 Include the release date (`YYYY-MM-DD`) in [the changelog](CHANGELOG.md) in the same PR.
+   Merge the changes and wait for Build and Test to pass.
+2. In GitHub Releases, draft a new release targeting that commit. Create the tag
+	  right there (for example, `v2.0.0` for version `2.0.0`) and publish the release.
+   Drafts, prereleases and tag pushes alone do not publish to Marketplace.
+3. Approve the environment deployment if required. Actions validates the version,
+   builds and tests the release, publishes via OIDC, then attaches the same VSIX
+   to the existing release. No Marketplace PAT is required.
+
+If only the attachment fails, re-run the failed job, not the entire workflow:
+Marketplace won't accept the same version twice. After verifying the first OIDC
+release, remove the old `VS_MARKETPLACE_PAT` secret and revoke any dedicated PAT.
+
 ## Documentation
 
+- [Changelog](CHANGELOG.md) — Release history and compatibility changes
 - [Architecture](docs/ARCHITECTURE.md) — Technical design and component overview
 - [Testing Guide](docs/TESTING.md) — Manual and automated testing instructions
+- [Next release](docs/NEXT-RELEASE.md) — Pending quality-of-life improvements
 - [Sample File](docs/sample.md) — Example markdown with all supported section types
 
 ## License

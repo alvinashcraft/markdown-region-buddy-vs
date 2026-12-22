@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Composition;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -90,44 +89,48 @@ namespace vs_md_extension_buddy
 
         private void UpdateAdornments()
         {
-            if (_disposed) return;
-            if (_view.TextViewLines == null) return;
+            if (_disposed || _view.IsClosed) return;
+            var viewLines = _view.TextViewLines;
+            if (viewLines == null || !viewLines.IsValid) return;
 
             _layer.RemoveAllAdornments();
 
-            if (!IsEnabled())
+            var page = vs_md_extension_buddyPackage.Instance?.GetDialogPage(typeof(LearnOptionPage)) as LearnOptionPage;
+            if (page == null || !page.EnableDecorations || viewLines.Count == 0)
                 return;
 
-            double opacity = GetOpacity();
             var snapshot = _view.TextSnapshot;
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
-
+            var sections = LearnSnapshot.For(snapshot).Sections;
+            int first = viewLines.FirstVisibleLine.Start.GetContainingLine().LineNumber;
+            int last = viewLines.LastVisibleLine.Start.GetContainingLine().LineNumber;
             foreach (var section in sections)
             {
+                if (section.StartLine > last) break;
+                if (section.EndLine < first) continue;
                 if (!SectionColors.TryGetValue(section.Type, out var color))
                     continue;
 
-                DrawSectionBackground(snapshot, section, color, opacity);
+                DrawSectionBackground(section, color, page.DecorationOpacity);
             }
         }
 
-        private void DrawSectionBackground(
-            ITextSnapshot snapshot, LearnSection section, Color color, double opacity)
+        private void DrawSectionBackground(LearnSection section, Color color, double opacity)
         {
-            for (int i = section.StartLine; i <= section.EndLine && i < snapshot.LineCount; i++)
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            foreach (var line in _view.TextViewLines)
             {
-                var line = _view.TextViewLines.GetTextViewLineContainingBufferPosition(
-                    snapshot.GetLineFromLineNumber(i).Start);
-
-                if (line == null || line.VisibilityState == Microsoft.VisualStudio.Text.Formatting.VisibilityState.Unattached)
+                if (line.Bottom <= _view.ViewportTop || line.Top >= _view.ViewportBottom) continue;
+                int number = line.Start.GetContainingLine().LineNumber;
+                if (number > section.EndLine) break;
+                if (number < section.StartLine)
                     continue;
 
                 var rect = new Rectangle
                 {
                     Width = Math.Max(_view.ViewportWidth, line.Width),
                     Height = line.Height,
-                    Fill = new SolidColorBrush(color),
+                    Fill = brush,
                     Opacity = opacity,
                     IsHitTestVisible = false,
                 };
@@ -142,33 +145,6 @@ namespace vs_md_extension_buddy
                     rect,
                     null);
             }
-        }
-
-        private static bool IsEnabled()
-        {
-            var package = vs_md_extension_buddyPackage.Instance;
-            if (package == null) return false;
-
-            var page = (LearnOptionPage)package.GetDialogPage(typeof(LearnOptionPage));
-            return page?.EnableDecorations ?? false;
-        }
-
-        private static double GetOpacity()
-        {
-            var package = vs_md_extension_buddyPackage.Instance;
-            if (package == null) return 0.05;
-
-            var page = (LearnOptionPage)package.GetDialogPage(typeof(LearnOptionPage));
-            double val = page?.DecorationOpacity ?? 0.05;
-            return Math.Max(0.01, Math.Min(0.3, val));
-        }
-
-        private static IReadOnlyList<string> GetLines(ITextSnapshot snapshot)
-        {
-            var lines = new List<string>(snapshot.LineCount);
-            for (int i = 0; i < snapshot.LineCount; i++)
-                lines.Add(snapshot.GetLineFromLineNumber(i).GetText());
-            return lines;
         }
 
         public void Dispose()

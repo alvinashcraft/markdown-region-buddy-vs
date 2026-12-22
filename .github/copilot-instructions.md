@@ -2,14 +2,14 @@
 
 ## Project Overview
 
-This is a Visual Studio 2022+ extension (VSIX) that ports the "Markdown Region Buddy" VS Code extension. It helps Microsoft Learn content authors manage markdown regions — monikers, zone pivots, and tabs — with folding (outlining), hover previews, commands, and optional background decorations.
+This is a Visual Studio 2026+ extension (VSIX) that ports the "Markdown Region Buddy" VS Code extension. It helps Microsoft Learn content authors manage markdown regions — monikers, zone pivots, and tabs — with folding (outlining), hover previews, commands, and optional background decorations.
 
-Targets Visual Studio 2022 17.14+, .NET Framework 4.8, using VSSDK (classic MEF) extensibility model. The solution uses the `.slnx` format.
+Targets Visual Studio 2026 18.0+, .NET Framework 4.8, using VSSDK (classic MEF) extensibility model. The solution uses the `.slnx` format.
 
 ## Build
 
 ```shell
-# Full MSBuild (requires VS 2022+ installed)
+# Full MSBuild (requires VS 2026+ and .NET 10 SDK installed)
 msbuild vs-md-extension-buddy.slnx /p:Configuration=Debug /restore
 
 # Tests only (dotnet CLI)
@@ -32,7 +32,7 @@ dotnet test vs-md-extension-buddy.Tests
 dotnet test vs-md-extension-buddy.Tests --filter "FullyQualifiedName~ParseSections_FindsMonikerSection"
 ```
 
-The test project links `Core\` source files directly (no project reference) since the main project targets .NET Framework 4.8 and tests target .NET 8.
+The test project links `Core\` source files directly (no project reference) since the main project targets .NET Framework 4.8 and tests target .NET 10.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ The test project links `Core\` source files directly (no project reference) sinc
   - `FoldRange.cs` — Lightweight fold range struct returned by the helper.
 - **`vs_md_extension_buddyPackage.cs`** — `AsyncPackage` entry point. Registers commands and services.
 - **`source.extension.vsixmanifest`** — VSIX metadata and install targets.
-- **`vs-md-extension-buddy.Tests\`** — xUnit test project targeting .NET 8.
+- **`vs-md-extension-buddy.Tests\`** — xUnit test project targeting .NET 10.
 
 ## Conventions
 

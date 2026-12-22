@@ -1,0 +1,55 @@
+name: Publish to VS Marketplace
+
+# Marketplace trusts this workflow filename and the publish environment.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-marketplace
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.event.release.prerelease == false
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: package
+    runs-on: windows-latest
+    environment: publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+
+      - name: Publish to Marketplace
+        uses: madskristensen/publish-marketplace@v2.2.3
+        with:
+          extension-file: vs-markdown-region-buddy.vsix
+          publish-manifest-file: vs-publish.json
+          oidc: true
+
+  attach-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - name: Attach VSIX to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" vs-markdown-region-buddy.vsix --repo "$GITHUB_REPOSITORY" --clobber

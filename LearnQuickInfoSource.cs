@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.Language.Intellisense;
 using Microsoft.VisualStudio.Language.StandardClassification;
+using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Adornments;
 using Microsoft.VisualStudio.Text.Outlining;
@@ -46,37 +47,35 @@ namespace vs_md_extension_buddy
             _outliningManagerService = outliningManagerService;
         }
 
-        public Task<QuickInfoItem> GetQuickInfoItemAsync(
+        public async Task<QuickInfoItem> GetQuickInfoItemAsync(
             IAsyncQuickInfoSession session,
             CancellationToken cancellationToken)
         {
-            var triggerPoint = session.GetTriggerPoint(_buffer.CurrentSnapshot);
-            if (!triggerPoint.HasValue)
-                return Task.FromResult<QuickInfoItem>(null);
-
+            cancellationToken.ThrowIfCancellationRequested();
             var snapshot = _buffer.CurrentSnapshot;
-            int lineNumber = triggerPoint.Value.GetContainingLine().LineNumber;
+            var triggerPoint = session.GetTriggerPoint(snapshot);
+            if (!triggerPoint.HasValue)
+                return null;
 
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
-            var section = LearnSectionParser.FindSectionAtLine(sections, lineNumber);
+            var line = triggerPoint.Value.GetContainingLine();
+            var parsed = LearnSnapshot.For(snapshot);
+            cancellationToken.ThrowIfCancellationRequested();
+            var section = parsed.Sections.FirstOrDefault(s => s.StartLine == line.LineNumber);
+            if (section == null || section.FoldEndLine <= section.StartLine)
+                return null;
 
-            // Only show hover on the start line
-            if (section == null || lineNumber != section.StartLine)
-                return Task.FromResult<QuickInfoItem>(null);
-
-            // Check if the section is collapsed
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            if (_buffer.CurrentSnapshot != snapshot || session.TextView.IsClosed)
+                return null;
             var manager = _outliningManagerService.GetOutliningManager(session.TextView);
-            if (manager == null)
-                return Task.FromResult<QuickInfoItem>(null);
-
-            bool isCollapsed = IsSectionCollapsed(manager, snapshot, section);
-            if (!isCollapsed)
-                return Task.FromResult<QuickInfoItem>(null);
+            if (manager == null || !manager.GetCollapsedRegions(line.ExtentIncludingLineBreak)
+                .Any(r => r.Extent.GetSpan(snapshot).Start == line.End))
+                return null;
 
             // Build preview content
+            cancellationToken.ThrowIfCancellationRequested();
             string typeLabel = GetTypeLabel(section.Type);
-            string previewText = BuildPreview(lines, section);
+            string previewText = BuildPreview(parsed.Lines, section);
 
             var content = new ContainerElement(
                 ContainerElementStyle.Stacked,
@@ -90,24 +89,10 @@ namespace vs_md_extension_buddy
                         PredefinedClassificationTypeNames.String,
                         previewText)));
 
-            var line = triggerPoint.Value.GetContainingLine();
             var applicableSpan = snapshot.CreateTrackingSpan(
                 line.Extent, SpanTrackingMode.EdgeInclusive);
 
-            return Task.FromResult(new QuickInfoItem(applicableSpan, content));
-        }
-
-        private static bool IsSectionCollapsed(
-            IOutliningManager manager, ITextSnapshot snapshot, LearnSection section)
-        {
-            var wholeDoc = new SnapshotSpan(snapshot, 0, snapshot.Length);
-            var collapsedRegions = manager.GetCollapsedRegions(wholeDoc);
-
-            return collapsedRegions.Any(r =>
-            {
-                var span = r.Extent.GetSpan(snapshot);
-                return snapshot.GetLineNumberFromPosition(span.Start) == section.StartLine;
-            });
+            return new QuickInfoItem(applicableSpan, content);
         }
 
         private static string GetTypeLabel(SectionType type)
@@ -136,14 +121,6 @@ namespace vs_md_extension_buddy
                 previewLines.Add($"... ({totalLines - MaxPreviewLines} more lines)");
 
             return string.Join(Environment.NewLine, previewLines);
-        }
-
-        private static System.Collections.Generic.IReadOnlyList<string> GetLines(ITextSnapshot snapshot)
-        {
-            var lines = new System.Collections.Generic.List<string>(snapshot.LineCount);
-            for (int i = 0; i < snapshot.LineCount; i++)
-                lines.Add(snapshot.GetLineFromLineNumber(i).GetText());
-            return lines;
         }
 
         public void Dispose() { }

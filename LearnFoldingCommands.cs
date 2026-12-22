@@ -135,15 +135,7 @@ namespace vs_md_extension_buddy
             if (view == null) return;
 
             var snapshot = view.TextSnapshot;
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
-
-            foreach (var section in sections)
-            {
-                var region = FindRegionForSection(manager, snapshot, section);
-                if (region is ICollapsed collapsed)
-                    manager.Expand(collapsed);
-            }
+            SetCollapsed(manager, snapshot, LearnSnapshot.For(snapshot).Sections, false);
         }
 
         private void ExecuteCollapseAll(object sender, EventArgs e)
@@ -153,15 +145,7 @@ namespace vs_md_extension_buddy
             if (view == null) return;
 
             var snapshot = view.TextSnapshot;
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
-
-            foreach (var section in sections)
-            {
-                var region = FindRegionForSection(manager, snapshot, section);
-                if (region != null && !region.IsCollapsed)
-                    manager.TryCollapse(region);
-            }
+            SetCollapsed(manager, snapshot, LearnSnapshot.For(snapshot).Sections, true);
         }
 
         private void ExecuteExpandNamed(object sender, EventArgs e)
@@ -173,18 +157,9 @@ namespace vs_md_extension_buddy
             var snapshot = view.TextSnapshot;
             var matching = LearnSectionParser.FindSectionsByName(sections, section.Type, section.Name);
 
-            int count = 0;
-            foreach (var s in matching)
-            {
-                var region = FindRegionForSection(manager, snapshot, s);
-                if (region is ICollapsed collapsed)
-                {
-                    manager.Expand(collapsed);
-                    count++;
-                }
-            }
+            int count = SetCollapsed(manager, snapshot, matching, false);
 
-            ShowStatusMessage($"Expanded {matching.Count} section(s): {section.Type.ToString().ToLowerInvariant()} \"{section.Name}\"");
+            ShowStatusMessage($"Expanded {count} section(s): {section.Type.ToString().ToLowerInvariant()} \"{section.Name}\"");
         }
 
         private void ExecuteCollapseNamed(object sender, EventArgs e)
@@ -196,14 +171,9 @@ namespace vs_md_extension_buddy
             var snapshot = view.TextSnapshot;
             var matching = LearnSectionParser.FindSectionsByName(sections, section.Type, section.Name);
 
-            foreach (var s in matching)
-            {
-                var region = FindRegionForSection(manager, snapshot, s);
-                if (region != null && !region.IsCollapsed)
-                    manager.TryCollapse(region);
-            }
+            int count = SetCollapsed(manager, snapshot, matching, true);
 
-            ShowStatusMessage($"Collapsed {matching.Count} section(s): {section.Type.ToString().ToLowerInvariant()} \"{section.Name}\"");
+            ShowStatusMessage($"Collapsed {count} section(s): {section.Type.ToString().ToLowerInvariant()} \"{section.Name}\"");
         }
 
         private void ExecuteFocus(object sender, EventArgs e)
@@ -213,8 +183,7 @@ namespace vs_md_extension_buddy
             if (view == null) return;
 
             var snapshot = view.TextSnapshot;
-            var lines = GetLines(snapshot);
-            var allSections = LearnSectionParser.ParseSections(lines);
+            var allSections = LearnSnapshot.For(snapshot).Sections;
             var uniqueSections = LearnSectionParser.GetUniqueSections(allSections);
 
             if (uniqueSections.Count == 0)
@@ -251,36 +220,16 @@ namespace vs_md_extension_buddy
                 }
             }
 
-            // Collapse all sections of selected types, then expand matches
-            foreach (var section in allSections)
+            if (view.IsClosed || view.TextSnapshot != snapshot)
             {
-                if (!selectedByType.ContainsKey(section.Type))
-                    continue;
-
-                var region = FindRegionForSection(manager, snapshot, section);
-                if (region != null && !region.IsCollapsed)
-                    manager.TryCollapse(region);
+                ShowStatusMessage("Document changed. Reopen Focus on Section to refresh the list.");
+                return;
             }
 
-            int expandedCount = 0;
-
-            // Re-query after collapse since region state changed
-            foreach (var section in allSections)
-            {
-                if (!selectedByType.ContainsKey(section.Type))
-                    continue;
-
-                var names = selectedByType[section.Type];
-                if (!names.Contains(section.Name))
-                    continue;
-
-                var region = FindRegionForSection(manager, snapshot, section);
-                if (region is ICollapsed collapsed)
-                {
-                    manager.Expand(collapsed);
-                    expandedCount++;
-                }
-            }
+            var affected = allSections.Where(s => selectedByType.ContainsKey(s.Type));
+            SetCollapsed(manager, snapshot, affected, true);
+            int expandedCount = SetCollapsed(manager, snapshot,
+                affected.Where(s => selectedByType[s.Type].Contains(s.Name)), false);
 
             var labels = string.Join(", ", selected.Select(s => s.Label));
             ShowStatusMessage($"Focused on: {labels} ({expandedCount} section(s))");
@@ -329,27 +278,14 @@ namespace vs_md_extension_buddy
                 return (null, null);
 
             var manager = _outliningManagerService.GetOutliningManager(view);
+            if (manager == null) return (null, null);
             return (view, manager);
         }
 
         private (IWpfTextView view, IOutliningManager manager, LearnSection section) GetCurrentSection()
         {
-            var (view, manager) = GetViewAndManager();
-            if (view == null)
-                return (null, null, null);
-
-            var snapshot = view.TextSnapshot;
-            int caretLine = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
-            var section = LearnSectionParser.FindSectionAtLine(sections, caretLine);
-
-            if (section == null)
-            {
-                ShowStatusMessage("No region found at cursor position.");
-                return (view, manager, null);
-            }
-
+            ThreadHelper.ThrowIfNotOnUIThread();
+            var (view, manager, _, section) = GetCurrentSectionWithParsed();
             return (view, manager, section);
         }
 
@@ -362,8 +298,7 @@ namespace vs_md_extension_buddy
 
             var snapshot = view.TextSnapshot;
             int caretLine = view.Caret.Position.BufferPosition.GetContainingLine().LineNumber;
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
+            var sections = LearnSnapshot.For(snapshot).Sections;
             var section = LearnSectionParser.FindSectionAtLine(sections, caretLine);
 
             if (section == null)
@@ -378,29 +313,25 @@ namespace vs_md_extension_buddy
         private static ICollapsible FindRegionForSection(
             IOutliningManager manager, ITextSnapshot snapshot, LearnSection section)
         {
-            if (manager == null || section.StartLine >= snapshot.LineCount)
+            if (section.FoldEndLine <= section.StartLine)
                 return null;
 
-            var wholeDoc = new SnapshotSpan(snapshot, 0, snapshot.Length);
-            var allRegions = manager.GetAllRegions(wholeDoc);
-
-            foreach (var region in allRegions)
-            {
-                var span = region.Extent.GetSpan(snapshot);
-                int regionStartLine = snapshot.GetLineNumberFromPosition(span.Start);
-                if (regionStartLine == section.StartLine)
-                    return region;
-            }
-
-            return null;
+            var line = snapshot.GetLineFromLineNumber(section.StartLine);
+            return manager.GetAllRegions(line.ExtentIncludingLineBreak)
+                .FirstOrDefault(r => r.Extent.GetSpan(snapshot).Start == line.End);
         }
 
-        private static IReadOnlyList<string> GetLines(ITextSnapshot snapshot)
+        private static int SetCollapsed(IOutliningManager manager, ITextSnapshot snapshot,
+            IEnumerable<LearnSection> sections, bool collapse)
         {
-            var lines = new List<string>(snapshot.LineCount);
-            for (int i = 0; i < snapshot.LineCount; i++)
-                lines.Add(snapshot.GetLineFromLineNumber(i).GetText());
-            return lines;
+            var starts = new HashSet<SnapshotPoint>(sections.Where(s => s.FoldEndLine > s.StartLine)
+                .Select(s => snapshot.GetLineFromLineNumber(s.StartLine).End));
+            if (starts.Count == 0) return 0;
+
+            var document = new SnapshotSpan(snapshot, 0, snapshot.Length);
+            bool Matches(ICollapsible region) => starts.Contains(region.Extent.GetSpan(snapshot).Start);
+            return collapse ? manager.CollapseAll(document, Matches).Count()
+                            : manager.ExpandAll(document, Matches).Count();
         }
 
         private static bool IsMarkdownBuffer(ITextBuffer buffer)

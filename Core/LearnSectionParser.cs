@@ -17,8 +17,6 @@ namespace vs_md_extension_buddy.Core
         private static readonly Regex ZoneEnd = new Regex(@"^(\s*):::\s*zone-end", RegexOptions.Compiled);
         private static readonly Regex TabHeader = new Regex(@"^(\s*)#{1,6} \[([^\]]+)\]\(#tab\/([^)]+)\)", RegexOptions.Compiled);
         private static readonly Regex TabEnd = new Regex(@"^(\s*)---\s*$", RegexOptions.Compiled);
-        private static readonly Regex FenceOpen = new Regex(@"^(\s*)(```|~~~)", RegexOptions.Compiled);
-        private static readonly Regex FrontMatterDelimiter = new Regex(@"^---\s*$", RegexOptions.Compiled);
 
         /// <summary>
         /// Parse all Learn sections in a document represented as a list of lines.
@@ -26,7 +24,8 @@ namespace vs_md_extension_buddy.Core
         public static List<LearnSection> ParseSections(IReadOnlyList<string> lines)
         {
             var sections = new List<LearnSection>();
-            var codeFenceLines = BuildCodeFenceLineSet(lines);
+            var codeFenceLines = MarkdownFoldingHelper.GetExcludedLines(lines, out _);
+            var open = new Dictionary<(SectionType Type, int Indent), Stack<(int Line, string Name)>>();
 
             for (int i = 0; i < lines.Count; i++)
             {
@@ -35,21 +34,30 @@ namespace vs_md_extension_buddy.Core
 
                 string line = lines[i];
 
-                var monikerMatch = MonikerStart.Match(line);
-                if (monikerMatch.Success)
+                void MatchSection(SectionType type, Regex start, Regex end)
                 {
-                    var section = ParseMonikerSection(lines, i, monikerMatch, codeFenceLines);
-                    if (section != null)
-                        sections.Add(section);
+                    var match = start.Match(line);
+                    if (match.Success)
+                    {
+                        var key = (type, match.Groups[1].Length);
+                        if (!open.TryGetValue(key, out var stack))
+                            open[key] = stack = new Stack<(int, string)>();
+                        stack.Push((i, match.Groups[2].Value));
+                        return;
+                    }
+
+                    match = end.Match(line);
+                    if (!match.Success) return;
+                    int indent = match.Groups[1].Length;
+                    if (open.TryGetValue((type, indent), out var pending) && pending.Count > 0)
+                    {
+                        var marker = pending.Pop();
+                        sections.Add(new LearnSection(type, marker.Name, marker.Line, i, indent));
+                    }
                 }
 
-                var zoneMatch = ZoneStart.Match(line);
-                if (zoneMatch.Success)
-                {
-                    var section = ParseZoneSection(lines, i, zoneMatch, codeFenceLines);
-                    if (section != null)
-                        sections.Add(section);
-                }
+                MatchSection(SectionType.Moniker, MonikerStart, MonikerEnd);
+                MatchSection(SectionType.Zone, ZoneStart, ZoneEnd);
 
                 var tabMatch = TabHeader.Match(line);
                 if (tabMatch.Success)
@@ -60,6 +68,7 @@ namespace vs_md_extension_buddy.Core
                 }
             }
 
+            sections.Sort((a, b) => a.StartLine.CompareTo(b.StartLine));
             return sections;
         }
 
@@ -137,109 +146,6 @@ namespace vs_md_extension_buddy.Core
             return uniqueMap.Values.ToList();
         }
 
-        /// <summary>
-        /// Build a set of line numbers that fall inside fenced code blocks or front matter.
-        /// </summary>
-        private static HashSet<int> BuildCodeFenceLineSet(IReadOnlyList<string> lines)
-        {
-            var set = new HashSet<int>();
-
-            // Detect front matter at line 0
-            if (lines.Count >= 2 && FrontMatterDelimiter.IsMatch(lines[0]))
-            {
-                for (int i = 1; i < lines.Count; i++)
-                {
-                    if (FrontMatterDelimiter.IsMatch(lines[i]))
-                    {
-                        for (int j = 0; j <= i; j++)
-                            set.Add(j);
-                        break;
-                    }
-                }
-            }
-
-            // Detect fenced code blocks
-            int idx = 0;
-            while (idx < lines.Count)
-            {
-                if (set.Contains(idx))
-                {
-                    idx++;
-                    continue;
-                }
-
-                var openMatch = FenceOpen.Match(lines[idx]);
-                if (openMatch.Success)
-                {
-                    string fence = openMatch.Groups[2].Value;
-                    int indent = openMatch.Groups[1].Length;
-                    int startLine = idx;
-                    idx++;
-
-                    while (idx < lines.Count)
-                    {
-                        var closeMatch = FenceOpen.Match(lines[idx]);
-                        if (closeMatch.Success && closeMatch.Groups[2].Value == fence && closeMatch.Groups[1].Length <= indent)
-                        {
-                            for (int j = startLine; j <= idx; j++)
-                                set.Add(j);
-                            idx++;
-                            break;
-                        }
-                        idx++;
-                    }
-                }
-                else
-                {
-                    idx++;
-                }
-            }
-
-            return set;
-        }
-
-        private static LearnSection ParseMonikerSection(IReadOnlyList<string> lines, int startLine, Match match, HashSet<int> codeFenceLines)
-        {
-            string indent = match.Groups[1].Value;
-            string name = match.Groups[2].Value;
-            int indentLevel = indent.Length;
-
-            for (int i = startLine + 1; i < lines.Count; i++)
-            {
-                if (codeFenceLines.Contains(i))
-                    continue;
-
-                var endMatch = MonikerEnd.Match(lines[i]);
-                if (endMatch.Success && endMatch.Groups[1].Length == indentLevel)
-                {
-                    return new LearnSection(SectionType.Moniker, name, startLine, i, indentLevel);
-                }
-            }
-
-            return null;
-        }
-
-        private static LearnSection ParseZoneSection(IReadOnlyList<string> lines, int startLine, Match match, HashSet<int> codeFenceLines)
-        {
-            string indent = match.Groups[1].Value;
-            string name = match.Groups[2].Value;
-            int indentLevel = indent.Length;
-
-            for (int i = startLine + 1; i < lines.Count; i++)
-            {
-                if (codeFenceLines.Contains(i))
-                    continue;
-
-                var endMatch = ZoneEnd.Match(lines[i]);
-                if (endMatch.Success && endMatch.Groups[1].Length == indentLevel)
-                {
-                    return new LearnSection(SectionType.Zone, name, startLine, i, indentLevel);
-                }
-            }
-
-            return null;
-        }
-
         private static LearnSection ParseTabSection(IReadOnlyList<string> lines, int startLine, Match match, HashSet<int> codeFenceLines)
         {
             string indent = match.Groups[1].Value;
@@ -263,12 +169,12 @@ namespace vs_md_extension_buddy.Core
                 var nextTabMatch = TabHeader.Match(line);
                 if (nextTabMatch.Success && nextTabMatch.Groups[1].Length == indentLevel)
                 {
-                    return new LearnSection(SectionType.Tab, tabId, startLine, i - 1, indentLevel);
+                    return new LearnSection(SectionType.Tab, tabId, startLine, i - 1, indentLevel, hasEndMarker: false);
                 }
             }
 
             // Reached end of document
-            return new LearnSection(SectionType.Tab, tabId, startLine, lines.Count - 1, indentLevel);
+            return new LearnSection(SectionType.Tab, tabId, startLine, lines.Count - 1, indentLevel, hasEndMarker: false);
         }
     }
 }

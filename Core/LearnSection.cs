@@ -9,14 +9,16 @@ namespace vs_md_extension_buddy.Core
         public string Name { get; }
         public int StartLine { get; }
         public int EndLine { get; }
+        public int FoldEndLine { get; }
         public int IndentLevel { get; }
 
-        public LearnSection(SectionType type, string name, int startLine, int endLine, int indentLevel)
+        public LearnSection(SectionType type, string name, int startLine, int endLine, int indentLevel, bool hasEndMarker = true)
         {
             Type = type;
             Name = name;
             StartLine = startLine;
             EndLine = endLine;
+            FoldEndLine = hasEndMarker ? endLine - 1 : endLine;
             IndentLevel = indentLevel;
         }
     }

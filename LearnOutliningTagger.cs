@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Composition;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Tagging;
@@ -9,6 +10,27 @@ using vs_md_extension_buddy.Core;
 
 namespace vs_md_extension_buddy
 {
+    internal sealed class LearnSnapshot
+    {
+        private static readonly ConditionalWeakTable<ITextSnapshot, Lazy<LearnSnapshot>> Cache =
+            new ConditionalWeakTable<ITextSnapshot, Lazy<LearnSnapshot>>();
+
+        public IReadOnlyList<string> Lines { get; }
+        public List<LearnSection> Sections { get; }
+
+        private LearnSnapshot(ITextSnapshot snapshot)
+        {
+            var lines = new string[snapshot.LineCount];
+            for (int i = 0; i < lines.Length; i++)
+                lines[i] = snapshot.GetLineFromLineNumber(i).GetText();
+            Lines = lines;
+            Sections = LearnSectionParser.ParseSections(lines);
+        }
+
+        public static LearnSnapshot For(ITextSnapshot snapshot) =>
+            Cache.GetValue(snapshot, key => new Lazy<LearnSnapshot>(() => new LearnSnapshot(key))).Value;
+    }
+
     [Export(typeof(ITaggerProvider))]
     [TagType(typeof(IOutliningRegionTag))]
     [ContentType("vs-markdown")]
@@ -85,8 +107,9 @@ namespace vs_md_extension_buddy
         {
             if (_disposed) return;
 
-            var lines = GetLines(snapshot);
-            var sections = LearnSectionParser.ParseSections(lines);
+            var parsed = LearnSnapshot.For(snapshot);
+            var lines = parsed.Lines;
+            var sections = parsed.Sections;
             var markdownFolds = MarkdownFoldingHelper.GetFoldingRanges(lines);
 
             var newRegions = new List<OutlineRegion>();
@@ -94,11 +117,7 @@ namespace vs_md_extension_buddy
             // Learn section regions
             foreach (var section in sections)
             {
-                if (section.EndLine <= section.StartLine)
-                    continue;
-
-                // End one line before the end marker so it stays visible
-                int foldEnd = section.EndLine - 1;
+                int foldEnd = section.FoldEndLine;
                 if (foldEnd <= section.StartLine)
                     continue;
 
@@ -127,6 +146,7 @@ namespace vs_md_extension_buddy
                 });
             }
 
+            if (_disposed || snapshot != _buffer.CurrentSnapshot) return;
             _state = new ParseState(snapshot, newRegions);
 
             TagsChanged?.Invoke(this, new SnapshotSpanEventArgs(
@@ -159,7 +179,7 @@ namespace vs_md_extension_buddy
                     regionSpan = regionSpan.TranslateTo(requestedSnapshot, SpanTrackingMode.EdgeExclusive);
                 }
 
-                if (regionSpan.IsEmpty)
+                if (regionSpan.IsEmpty || !spans.IntersectsWith(regionSpan))
                     continue;
 
                 yield return new TagSpan<IOutliningRegionTag>(
@@ -177,7 +197,7 @@ namespace vs_md_extension_buddy
         /// <summary>
         /// Clip standard markdown folds that overlap Learn section boundaries.
         /// Two cases:
-        ///   1. Fold starts INSIDE a section and extends past its end -> clip to section end - 1.
+        ///   1. Fold starts INSIDE a section and extends past its content -> clip to the last content line.
         ///   2. Fold starts OUTSIDE and partially overlaps a section -> clip to section start - 1.
         /// </summary>
         private static List<FoldRange> ClipMarkdownFolds(
@@ -190,9 +210,9 @@ namespace vs_md_extension_buddy
                 var container = FindContainingSection(sections, fold.StartLine);
                 if (container != null)
                 {
-                    if (fold.EndLine > container.EndLine)
+                    if (fold.EndLine > container.FoldEndLine)
                     {
-                        int clippedEnd = container.EndLine - 1;
+                        int clippedEnd = container.FoldEndLine;
                         if (clippedEnd <= fold.StartLine)
                             continue;
                         result.Add(new FoldRange(fold.StartLine, clippedEnd, fold.Kind));
@@ -224,7 +244,7 @@ namespace vs_md_extension_buddy
             LearnSection best = null;
             foreach (var section in sections)
             {
-                if (line > section.StartLine && line < section.EndLine)
+                if (line > section.StartLine && line <= section.FoldEndLine)
                 {
                     if (best == null || (section.EndLine - section.StartLine) < (best.EndLine - best.StartLine))
                         best = section;
@@ -241,7 +261,7 @@ namespace vs_md_extension_buddy
             {
                 if (section.StartLine > rangeStart &&
                     section.StartLine <= rangeEnd &&
-                    rangeEnd < section.EndLine)
+                    rangeEnd < section.FoldEndLine)
                 {
                     if (first == null || section.StartLine < first.StartLine)
                         first = section;
@@ -269,14 +289,6 @@ namespace vs_md_extension_buddy
                 hintLines.Add($"... ({totalLines - MaxHintLines} more lines)");
 
             return string.Join(Environment.NewLine, hintLines);
-        }
-
-        private static IReadOnlyList<string> GetLines(ITextSnapshot snapshot)
-        {
-            var lines = new List<string>(snapshot.LineCount);
-            for (int i = 0; i < snapshot.LineCount; i++)
-                lines.Add(snapshot.GetLineFromLineNumber(i).GetText());
-            return lines;
         }
 
         #endregion
