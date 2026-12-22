@@ -112,6 +112,18 @@ public class LearnSectionParserTests
     #region Tab parsing
 
     [Fact]
+    public void TabFolds_IncludeFinalContentButNotTheTerminator()
+    {
+        var sections = LearnSectionParser.ParseSections(new[]
+        {
+            "# [A](#tab/a)", "one", "# [B](#tab/b)", "two", "---", "# [C](#tab/c)", "three"
+        });
+
+        Assert.Equal(new[] { 1, 3, 6 }, sections.Select(s => s.FoldEndLine));
+        Assert.Equal(new[] { 1, 4, 6 }, sections.Select(s => s.EndLine));
+    }
+
+    [Fact]
     public void ParseSections_FindsTabSection_EndedByHorizontalRule()
     {
         var lines = new[]
@@ -254,6 +266,22 @@ public class LearnSectionParserTests
     #endregion
 
     #region Nested sections
+
+    [Theory]
+    [InlineData("moniker range", "moniker-end")]
+    [InlineData("zone pivot", "zone-end")]
+    public void ParseSections_PairsSameIndentMarkersInsideOut(string start, string end)
+    {
+        var sections = LearnSectionParser.ParseSections(new[]
+        {
+            $"::: {start}=\"outer\"", $"::: {start}=\"inner\"", "body", $"::: {end}", "tail", $"::: {end}"
+        });
+
+        Assert.Equal(new[] { 5, 3 }, sections.Select(s => s.EndLine));
+        Assert.Equal(new[] { 4, 2 }, sections.Select(s => s.FoldEndLine));
+        Assert.Equal("inner", LearnSectionParser.FindSectionAtLine(sections, 2).Name);
+        Assert.Equal("outer", LearnSectionParser.FindSectionAtLine(sections, 4).Name);
+    }
 
     [Fact]
     public void ParseSections_FindsNestedSections()

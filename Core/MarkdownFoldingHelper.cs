@@ -11,7 +11,7 @@ namespace vs_md_extension_buddy.Core
     public static class MarkdownFoldingHelper
     {
         private static readonly Regex Heading = new Regex(@"^(#{1,6})\s", RegexOptions.Compiled);
-        private static readonly Regex FenceOpen = new Regex(@"^(\s*)(```|~~~)", RegexOptions.Compiled);
+        private static readonly Regex FenceOpen = new Regex(@"^(\s*)(`{3,}|~{3,})", RegexOptions.Compiled);
         private static readonly Regex TableRow = new Regex(@"^\s*\|", RegexOptions.Compiled);
         private static readonly Regex TableSeparator = new Regex(@"^\s*\|[\s\-:|]+\|\s*$", RegexOptions.Compiled);
         private static readonly Regex TabHeaderPattern = new Regex(@"^(\s*)#{1,6} \[([^\]]+)\]\(#tab\/([^)]+)\)", RegexOptions.Compiled);
@@ -30,25 +30,8 @@ namespace vs_md_extension_buddy.Core
         /// </summary>
         public static List<FoldRange> GetFoldingRanges(IReadOnlyList<string> lines)
         {
-            var ranges = new List<FoldRange>();
-
-            // 1. Code blocks
-            var codeBlockRanges = ParseCodeBlocks(lines);
-            var excludedLines = BuildLineSet(codeBlockRanges);
-            foreach (var cb in codeBlockRanges)
-            {
-                if (cb.EndLine > cb.StartLine)
-                    ranges.Add(new FoldRange(cb.StartLine, cb.EndLine));
-            }
-
-            // 2. Front matter
-            var frontMatter = ParseFrontMatter(lines);
-            if (frontMatter.HasValue)
-            {
-                AddToLineSet(excludedLines, frontMatter.Value.StartLine, frontMatter.Value.EndLine);
-                if (frontMatter.Value.EndLine > frontMatter.Value.StartLine)
-                    ranges.Add(new FoldRange(frontMatter.Value.StartLine, frontMatter.Value.EndLine));
-            }
+            // 1-2. Front matter and fenced code
+            var excludedLines = GetExcludedLines(lines, out var ranges);
 
             // 3. HTML blocks
             var htmlBlockRanges = ParseHtmlBlocks(lines, excludedLines);
@@ -83,51 +66,41 @@ namespace vs_md_extension_buddy.Core
             public int EndLine;
         }
 
-        private static List<LineRange> ParseCodeBlocks(IReadOnlyList<string> lines)
+        internal static HashSet<int> GetExcludedLines(IReadOnlyList<string> lines, out List<FoldRange> ranges)
         {
-            var blocks = new List<LineRange>();
-            int i = 0;
+            ranges = new List<FoldRange>();
+            var excluded = new HashSet<int>();
+            var frontMatter = ParseFrontMatter(lines);
+            if (frontMatter.HasValue)
+            {
+                AddToLineSet(excluded, 0, frontMatter.Value.EndLine);
+                ranges.Add(new FoldRange(0, frontMatter.Value.EndLine));
+            }
 
-            while (i < lines.Count)
+            for (int i = excluded.Count; i < lines.Count; i++)
             {
                 var openMatch = FenceOpen.Match(lines[i]);
-                if (openMatch.Success)
-                {
-                    string fence = openMatch.Groups[2].Value;
-                    int indent = openMatch.Groups[1].Length;
-                    int startLine = i;
-                    i++;
+                if (!openMatch.Success) continue;
+                string fence = openMatch.Groups[2].Value;
+                if (fence[0] == '`' && lines[i].IndexOf('`', openMatch.Length) >= 0) continue;
 
-                    while (i < lines.Count)
+                int start = i;
+                excluded.Add(start);
+                // An unfinished fence masks examples through EOF but has no fold of its own.
+                while (++i < lines.Count)
+                {
+                    excluded.Add(i);
+                    var close = FenceOpen.Match(lines[i]);
+                    if (close.Success && close.Groups[1].Length <= System.Math.Max(3, openMatch.Groups[1].Length)
+                        && close.Groups[2].Value[0] == fence[0] && close.Groups[2].Length >= fence.Length
+                        && string.IsNullOrWhiteSpace(lines[i].Substring(close.Length)))
                     {
-                        var closeMatch = FenceOpen.Match(lines[i]);
-                        if (closeMatch.Success && closeMatch.Groups[2].Value == fence && closeMatch.Groups[1].Length <= indent)
-                        {
-                            blocks.Add(new LineRange { StartLine = startLine, EndLine = i });
-                            i++;
-                            break;
-                        }
-                        i++;
+                        ranges.Add(new FoldRange(start, i));
+                        break;
                     }
                 }
-                else
-                {
-                    i++;
-                }
             }
-
-            return blocks;
-        }
-
-        private static HashSet<int> BuildLineSet(List<LineRange> ranges)
-        {
-            var set = new HashSet<int>();
-            foreach (var r in ranges)
-            {
-                for (int i = r.StartLine; i <= r.EndLine; i++)
-                    set.Add(i);
-            }
-            return set;
+            return excluded;
         }
 
         private static void AddToLineSet(HashSet<int> set, int startLine, int endLine)

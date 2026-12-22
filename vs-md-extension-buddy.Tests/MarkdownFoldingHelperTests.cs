@@ -6,6 +6,38 @@ public class MarkdownFoldingHelperTests
 {
     #region Code blocks
 
+    [Theory]
+    [InlineData("````", "```", "~~~~")]
+    [InlineData("~~~~", "~~~", "````")]
+    public void Fences_RequireMatchingCharacterLengthAndWhitespaceOnlySuffix(string fence, string shorter, string other)
+    {
+        var lines = new[]
+        {
+            fence + "markdown", shorter, other, fence + "text", "# Heading", "# [Example](#tab/example)",
+            "body", "  " + fence + fence + "  ", "# [Real](#tab/real)", "tail"
+        };
+
+        var fold = Assert.Single(MarkdownFoldingHelper.GetFoldingRanges(lines));
+        Assert.Equal((0, 7), (fold.StartLine, fold.EndLine));
+        Assert.Equal("real", Assert.Single(LearnSectionParser.ParseSections(lines)).Name);
+    }
+
+    [Fact]
+    public void UnclosedFence_ExcludesExamplesWithoutCreatingAFold()
+    {
+        var lines = new[] { "```md", "# Example", ":::zone pivot=\"hidden\"", "body", ":::zone-end" };
+        Assert.Empty(MarkdownFoldingHelper.GetFoldingRanges(lines));
+        Assert.Empty(LearnSectionParser.ParseSections(lines));
+    }
+
+    [Fact]
+    public void FenceInFrontMatter_DoesNotHideDocumentContent()
+    {
+        var lines = new[] { "---", "```", "---", "# Heading", "# [Tab](#tab/a)", "body" };
+        Assert.Contains(MarkdownFoldingHelper.GetFoldingRanges(lines), f => f.StartLine == 3 && f.EndLine == 5);
+        Assert.Equal("a", Assert.Single(LearnSectionParser.ParseSections(lines)).Name);
+    }
+
     [Fact]
     public void GetFoldingRanges_FoldsFencedCodeBlock()
     {

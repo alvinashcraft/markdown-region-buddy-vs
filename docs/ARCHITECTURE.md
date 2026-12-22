@@ -84,13 +84,13 @@ List<LearnSection>
 VS requests outlining tags via ITagger<IOutliningRegionTag>
       │
       ▼
-LearnOutliningTagger.GetTags()
+LearnOutliningTagger.Parse()
       │
-      ├─► Calls LearnSectionParser.ParseSections()  → region outlines
+      ├─► Reads LearnSnapshot.For(snapshot) → cached sections and lines
       ├─► Calls MarkdownFoldingHelper.GetFoldingRanges() → standard outlines
       │
       ▼
-Merges both into ITagSpan<IOutliningRegionTag> collection
+GetTags translates cached ranges and returns only tags intersecting the requested spans
       │
       ▼
 VS displays collapse indicators in the margin
@@ -121,9 +121,9 @@ User triggers command (keyboard / context menu)
       ▼
 LearnFoldingCommands handler
       │
-      ├─► Parse document to find sections
+      ├─► Read sections from the shared snapshot cache
       ├─► Find relevant section(s)
-      ├─► Use IOutliningManager.TryCollapse() / Expand()
+      ├─► Query one header or filter CollapseAll / ExpandAll by header positions
       │
       ▼
 Sections expand/collapse
@@ -138,9 +138,9 @@ Document opened / text changed / layout changed
 LearnAdornmentManager
       │
       ├─► Check if decorations enabled (Tools → Options)
-      ├─► Parse sections
-      ├─► Group by type (moniker / zone / tab)
-      ├─► Draw WPF Rectangles on IAdornmentLayer
+      ├─► Read cached sections for the current snapshot
+      ├─► Skip sections outside the viewport
+      ├─► Draw WPF rectangles on visible visual lines only
       │
       ▼
 Background colors displayed (if enabled)
@@ -224,4 +224,6 @@ Example:
 
 3. **WPF adornments for decorations.** Background colors use WPF `Rectangle` elements on an `IAdornmentLayer` rather than CSS-style rgba values. The opacity setting maps directly to WPF's `Opacity` property.
 
-4. **Debounced re-parse.** The outlining tagger debounces `ITextBuffer.Changed` events to avoid re-parsing on every keystroke, matching the 300ms debounce in the VS Code version.
+4. **Shared parsing.** The tagger debounces outline updates by 300 ms. A weak-key cache shares the lines and parsed sections of each immutable snapshot between outlining, QuickInfo, commands and decorations. Consumers treat cached lists as read-only.
+
+5. **Section boundaries.** Same-type markers pair inside out at each indentation level. `EndLine` includes a terminator when present; `FoldEndLine` excludes it. A tab ending at the next header or EOF folds through its last content line. Both parsers exclude front matter and fenced examples, even while a fence is unfinished.

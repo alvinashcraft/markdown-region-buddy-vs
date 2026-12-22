@@ -59,6 +59,8 @@ dotnet test vs-md-extension-buddy.Tests --filter "FullyQualifiedName~TabSection"
 
 ### 2. Hover Preview Test
 
+Also try editing while moving the pointer between collapsed headers. A cancelled hover must not show stale content. Expand the region and hover again to confirm the preview disappears.
+
 1. Collapse a Learn section (moniker, zone, or tab)
 2. Hover over the first line of the collapsed section
 3. Verify a QuickInfo tooltip appears showing:
@@ -135,6 +137,8 @@ dotnet test vs-md-extension-buddy.Tests --filter "FullyQualifiedName~TabSection"
    - Tabs: Pink tint
 
 #### Change Opacity
+
+Try `0` and `1`, apply each setting and reopen Options. Confirm the saved values are `0.01` and `0.3` respectively. With word wrap enabled, scroll through a long section and collapse nested regions. Confirm visible wrapped lines are tinted and hidden lines do not stack extra tint.
 1. In the options page, change **Decoration Opacity** to `0.15`
 2. Verify backgrounds become more visible
 
@@ -173,6 +177,10 @@ dotnet test vs-md-extension-buddy.Tests --filter "FullyQualifiedName~TabSection"
 |----------|-------------------|
 | Empty section (start and end markers with no content) | Should still show collapse indicator |
 | Tab at end of file (no `---` terminator) | Should fold to end of document |
+| Two tabs with one body line each, no blank separator | Each body folds completely; the next header stays visible |
+| Same-indent nested zones or monikers | Inner fold ends before its own closing marker; outer fold includes the remaining content |
+| Four-backtick fence containing a three-backtick example | Only the outer block folds; example markers are ignored |
+| Bulk commands on a document with headings and many Learn regions | Only targeted Learn regions change; standard Markdown folds retain their state |
 | Moniker/zone inside a fenced code block | Should NOT be detected as a section |
 | `---` inside a fenced code block | Should NOT end a tab section |
 | Front matter `---` delimiters | Should NOT be treated as tab terminators |
