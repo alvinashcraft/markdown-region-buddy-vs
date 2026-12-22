@@ -121,6 +121,11 @@ open `alvinashcraft` and create a **Trusted Publishing** policy with these exact
    builds and tests the release, publishes via OIDC, then attaches the same VSIX
    to the existing release. No Marketplace PAT is required.
 
+For Visual Studio 2026 targets, build the VSIX with `Microsoft.VSSDK.BuildTools`
+18.x. Updating the publisher alone does not update the package. If a build fix
+is needed after publication of a GitHub release, create a new patch release
+from the corrected commit. Re-running the old workflow uses the original commit.
+
 If only the attachment fails, re-run the failed job, not the entire workflow:
 Marketplace won't accept the same version twice. After verifying the first OIDC
 release, remove the old `VS_MARKETPLACE_PAT` secret and revoke any dedicated PAT.

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.1](https://github.com/alvinashcraft/markdown-region-buddy-vs/releases/tag/v2.0.1) - 2026-12-22
+
+### Build and publishing
+
+- Updated `Microsoft.VSSDK.BuildTools` to 18.13.1091 to address the Visual Studio Marketplace packaging error that blocked 2.0.0. Editor behavior is unchanged.
+- Updated `microsoft/setup-msbuild` to v3 so the GitHub Actions build uses Node.js 24 instead of the deprecated Node.js 20 runtime.
+
 ## [2.0.0](https://github.com/alvinashcraft/markdown-region-buddy-vs/releases/tag/v2.0.0) - 2026-12-22
 
 ### Breaking change
